@@ -3013,7 +3013,15 @@ async function fetchGcalEventsFromApi(){
 function buildGcalDayEvents(dayCard, dateStr){
   const wrap = el("div",{class:"gcal-day-events"});
   if(!state.googleCalendar || !state.googleCalendar.connected) return wrap;
-  ensureGcalEventsLoaded().then(map=>{
+  // Se la cache è già pronta (il caso comune: si aggiorna ogni 2 minuti, quindi quasi sempre lo è)
+  // disegna le righe subito, senza passare da una Promise: altrimenti anche una cache "calda" fa
+  // comunque sparire e ricomparire per un istante gli eventi a ogni singolo render (es. ogni volta
+  // che spunti un task), perché la sua .then() scatta sempre un momento dopo, mai nello stesso giro.
+  if(gcalEventsCacheFresh()) renderGcalDayEventsInto(wrap, dayCard, dateStr, gcalEventsCache);
+  else ensureGcalEventsLoaded().then(map=> renderGcalDayEventsInto(wrap, dayCard, dateStr, map));
+  return wrap;
+}
+function renderGcalDayEventsInto(wrap, dayCard, dateStr, map){
     if(!map) return;
     const events = map[dateStr]; // già ordinati per orario da fetchGcalEventsFromApi
     if(!events || !events.length) return;
@@ -3056,8 +3064,6 @@ function buildGcalDayEvents(dayCard, dateStr){
       if(order.indexOf(slotRef)===-1) wrap.appendChild(row);
       else insertExternalDayRow(dayCard, dateStr, slotRef, row);
     });
-  });
-  return wrap;
 }
 // Promemoria (sola lettura) del piano allenamenti di My Dojo. Stesso schema di cache della
 // finestra di 7 giorni usato sopra per Google Calendar: una chiamata sola copre tutta la To Do
@@ -3104,7 +3110,13 @@ async function fetchDojoEventsFromApi(){
 function buildDojoDayEvents(dayCard, dateStr){
   const wrap = el("div",{class:"dojo-day-events"});
   if(!dojoHasToken()) return wrap;
-  ensureDojoEventsLoaded().then(map=>{
+  // Stesso motivo di buildGcalDayEvents: con la cache già calda disegna subito, senza passare da
+  // una Promise, altrimenti la riga sparisce e ricompare per un istante a ogni singolo render.
+  if(dojoEventsCacheFresh()) renderDojoDayEventsInto(wrap, dayCard, dateStr, dojoEventsCache);
+  else ensureDojoEventsLoaded().then(map=> renderDojoDayEventsInto(wrap, dayCard, dateStr, map));
+  return wrap;
+}
+function renderDojoDayEventsInto(wrap, dayCard, dateStr, map){
     if(!map) return;
     const events = map[dateStr];
     if(!events || !events.length) return;
@@ -3146,8 +3158,6 @@ function buildDojoDayEvents(dayCard, dateStr){
     attachExternalRowDrag(grip, row, dateStr, slotRef, ()=>renderDashboard(clear(document.getElementById("main"))));
     if(order.indexOf(slotRef)===-1) wrap.appendChild(row);
     else insertExternalDayRow(dayCard, dateStr, slotRef, row);
-  });
-  return wrap;
 }
 // Chip (modificabili al volo) delle attività di Progetti che iniziano o scadono in questo
 // giorno: mostrato solo su inizio e scadenza (non su ogni giorno intermedio, per non intasare
