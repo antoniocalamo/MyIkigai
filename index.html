@@ -9950,26 +9950,30 @@ async function refreshInvestmentPrices(opts){
 // così può scattare di nuovo se in futuro la supera un'altra volta (altrimenti avviserebbe solo
 // la primissima volta mai).
 function checkPriceThreshold(inv){
+  // notifiedAboveApp/notifiedBelowApp sono separati dai flag "Email" che usa il controllo
+  // automatico su Supabase — altrimenti, siccome quello su Supabase gira ogni ora anche ad app
+  // chiusa, vince quasi sempre la corsa e "consuma" l'avviso prima che il browser abbia la
+  // possibilità di mostrartelo, lasciandoti senza notifica da nessuna parte se l'email fallisce.
   if(inv.alertAbove!=null){
-    if(inv.lastPrice>=inv.alertAbove && !inv.notifiedAbove){
+    if(inv.lastPrice>=inv.alertAbove && !inv.notifiedAboveApp){
       const title = inv.symbol+" ha superato "+fmtNativeAmount(inv.alertAbove, inv.currency);
       const text = inv.name+" ora è a "+fmtNativeAmount(inv.lastPrice, inv.currency);
       notifyBrowser(title, text);
       addNotification(title, text, "finanze");
-      inv.notifiedAbove = true;
+      inv.notifiedAboveApp = true;
     } else if(inv.lastPrice<inv.alertAbove){
-      inv.notifiedAbove = false;
+      inv.notifiedAboveApp = false;
     }
   }
   if(inv.alertBelow!=null){
-    if(inv.lastPrice<=inv.alertBelow && !inv.notifiedBelow){
+    if(inv.lastPrice<=inv.alertBelow && !inv.notifiedBelowApp){
       const title = inv.symbol+" è sceso sotto "+fmtNativeAmount(inv.alertBelow, inv.currency);
       const text = inv.name+" ora è a "+fmtNativeAmount(inv.lastPrice, inv.currency);
       notifyBrowser(title, text);
       addNotification(title, text, "finanze");
-      inv.notifiedBelow = true;
+      inv.notifiedBelowApp = true;
     } else if(inv.lastPrice>inv.alertBelow){
-      inv.notifiedBelow = false;
+      inv.notifiedBelowApp = false;
     }
   }
 }
@@ -10361,7 +10365,9 @@ function renderFinanzeInvestimenti(main){
       aboveInp.value = inv.alertAbove!=null ? String(inv.alertAbove).replace(".",",") : "";
       aboveInp.addEventListener("change", ()=>{
         inv.alertAbove = aboveInp.value.trim() ? parseItalianNumber(aboveInp.value) : null;
-        inv.notifiedAbove = false; // soglia cambiata: si riparte, altrimenti non avviserebbe più
+        // soglia cambiata: si riparte da capo su entrambi i canali (app ed email), altrimenti
+        // uno dei due potrebbe restare bloccato su "già avvisato" per una soglia ormai diversa
+        inv.notifiedAboveApp = false; inv.notifiedAboveEmail = false;
         store.set(privKey("finance"), state.finance);
       });
       alertRow.appendChild(aboveInp);
@@ -10370,7 +10376,7 @@ function renderFinanzeInvestimenti(main){
       belowInp.value = inv.alertBelow!=null ? String(inv.alertBelow).replace(".",",") : "";
       belowInp.addEventListener("change", ()=>{
         inv.alertBelow = belowInp.value.trim() ? parseItalianNumber(belowInp.value) : null;
-        inv.notifiedBelow = false;
+        inv.notifiedBelowApp = false; inv.notifiedBelowEmail = false;
         store.set(privKey("finance"), state.finance);
       });
       alertRow.appendChild(belowInp);
@@ -10379,7 +10385,8 @@ function renderFinanzeInvestimenti(main){
       tickerInp.value = inv.yahooTicker || "";
       tickerInp.addEventListener("change", ()=>{
         inv.yahooTicker = tickerInp.value.trim() || null;
-        inv.notifiedAbove = false; inv.notifiedBelow = false;
+        inv.notifiedAboveApp = false; inv.notifiedBelowApp = false;
+        inv.notifiedAboveEmail = false; inv.notifiedBelowEmail = false;
         store.set(privKey("finance"), state.finance);
       });
       alertRow.appendChild(tickerInp);
