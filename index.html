@@ -3018,7 +3018,11 @@ function buildGcalDayEvents(dayCard, dateStr){
   // comunque sparire e ricomparire per un istante gli eventi a ogni singolo render (es. ogni volta
   // che spunti un task), perché la sua .then() scatta sempre un momento dopo, mai nello stesso giro.
   if(gcalEventsCacheFresh()) renderGcalDayEventsInto(wrap, dayCard, dateStr, gcalEventsCache);
-  else ensureGcalEventsLoaded().then(map=> renderGcalDayEventsInto(wrap, dayCard, dateStr, map));
+  // Percorso asincrono (cache non ancora pronta, es. primo caricamento): quando gli eventi arrivano,
+  // applyDayOrder va richiamato di nuovo per riposizionarli secondo l'ordine salvato, perché la
+  // prima passata (fatta in buildDayRow subito dopo i task) li aveva già superati essendo questi
+  // eventi ancora assenti in quel momento.
+  else ensureGcalEventsLoaded().then(map=>{ renderGcalDayEventsInto(wrap, dayCard, dateStr, map); applyDayOrder(dayCard, dateStr); });
   return wrap;
 }
 function renderGcalDayEventsInto(wrap, dayCard, dateStr, map){
@@ -3026,7 +3030,6 @@ function renderGcalDayEventsInto(wrap, dayCard, dateStr, map){
     const events = map[dateStr]; // già ordinati per orario da fetchGcalEventsFromApi
     if(!events || !events.length) return;
     wrap.innerHTML = "";
-    const order = dayOrderFor(dateStr);
     events.forEach(ev=>{
       const slotRef = "gcal:"+ev.key;
       const done = !!(state.gcalDoneEvents && state.gcalDoneEvents[ev.key]);
@@ -3060,9 +3063,8 @@ function renderGcalDayEventsInto(wrap, dayCard, dateStr, map){
       const src = el("span",{class:"gcal-task-source", html:ICON_GCAL, title:"Da Google Calendar (sola lettura)"+(ev.link?" · clicca per aprire":"")});
       if(ev.link) src.addEventListener("click",(e)=>{ e.stopPropagation(); window.open(ev.link, "_blank", "noopener"); });
       row.appendChild(src);
-      attachExternalRowDrag(grip, row, dateStr, slotRef, ()=>renderDashboard(clear(document.getElementById("main"))));
-      if(order.indexOf(slotRef)===-1) wrap.appendChild(row);
-      else insertExternalDayRow(dayCard, dateStr, slotRef, row);
+      attachExternalRowDrag(dayCard, grip, row, dateStr, slotRef, ()=>renderDashboard(clear(document.getElementById("main"))));
+      wrap.appendChild(row);
     });
 }
 // Promemoria (sola lettura) del piano allenamenti di My Dojo. Stesso schema di cache della
@@ -3113,7 +3115,9 @@ function buildDojoDayEvents(dayCard, dateStr){
   // Stesso motivo di buildGcalDayEvents: con la cache già calda disegna subito, senza passare da
   // una Promise, altrimenti la riga sparisce e ricompare per un istante a ogni singolo render.
   if(dojoEventsCacheFresh()) renderDojoDayEventsInto(wrap, dayCard, dateStr, dojoEventsCache);
-  else ensureDojoEventsLoaded().then(map=> renderDojoDayEventsInto(wrap, dayCard, dateStr, map));
+  // Vedi il commento analogo in buildGcalDayEvents: nel percorso asincrono va riapplicato
+  // l'ordine salvato, perché quando questa riga arriva la prima passata l'aveva già saltata.
+  else ensureDojoEventsLoaded().then(map=>{ renderDojoDayEventsInto(wrap, dayCard, dateStr, map); applyDayOrder(dayCard, dateStr); });
   return wrap;
 }
 function renderDojoDayEventsInto(wrap, dayCard, dateStr, map){
@@ -3154,10 +3158,8 @@ function renderDojoDayEventsInto(wrap, dayCard, dateStr, map){
     row.appendChild(grid);
     row.appendChild(el("div",{class:"gcal-task-text"}, label));
     row.appendChild(el("span",{class:"gcal-task-source", html:ICON_DOJO, title:"Da My Dojo (sola lettura)"}));
-    const order = dayOrderFor(dateStr);
-    attachExternalRowDrag(grip, row, dateStr, slotRef, ()=>renderDashboard(clear(document.getElementById("main"))));
-    if(order.indexOf(slotRef)===-1) wrap.appendChild(row);
-    else insertExternalDayRow(dayCard, dateStr, slotRef, row);
+    attachExternalRowDrag(dayCard, grip, row, dateStr, slotRef, ()=>renderDashboard(clear(document.getElementById("main"))));
+    wrap.appendChild(row);
 }
 // Chip (modificabili al volo) delle attività di Progetti che iniziano o scadono in questo
 // giorno: mostrato solo su inizio e scadenza (non su ogni giorno intermedio, per non intasare
@@ -3734,77 +3736,97 @@ function attachDayCardDrop(dayCard, day){
 // loro drag invariato in attachTaskDrag). Gli eventi Google/Dojo invece non sono "nostri": vivono
 // in una cache rifatta ogni volta dalle rispettive fonti, quindi non ha senso salvarli in
 // quell'array. "dayOrder" registra solo le posizioni che l'utente ha scelto esplicitamente
-// trascinando — per ogni giorno, una lista di riferimenti ("gcal:<id>", "dojo" o "task:<id>" usato
-// come punto di aggancio) nell'ordine voluto. Finché non trascini nulla, resta vuota e tutto si
-// comporta come prima (eventi Google e Dojo prima dei task).
+// trascinando — per ogni giorno, la sequenza completa di riferimenti ("gcal:<id>", "dojo" o
+// "task:<id>") nell'ordine voluto. Finché non trascini nulla, resta vuota e tutto si comporta come
+// prima (eventi Google e Dojo prima dei task, ciascuno nel proprio ordine naturale).
 function dayOrderFor(dateStr){
   if(!state.dayOrder) state.dayOrder = {};
   if(!state.dayOrder[dateStr]) state.dayOrder[dateStr] = [];
   return state.dayOrder[dateStr];
 }
-// Sposta "slotRef" (l'evento che stai trascinando) a occupare il posto di "targetRef" (la riga su
-// cui lo rilasci), aggiungendo quest'ultimo come punto di riferimento fisso se non lo era già.
-function reorderDaySlot(dateStr, slotRef, targetRef){
-  const order = dayOrderFor(dateStr);
-  let fromIdx = order.indexOf(slotRef);
-  if(fromIdx===-1){ order.push(slotRef); fromIdx = order.length-1; }
-  if(order.indexOf(targetRef)===-1){
-    order.splice(fromIdx, 0, targetRef);
-    fromIdx = order.indexOf(slotRef);
-  }
-  order.splice(fromIdx,1);
-  const toIdx = order.indexOf(targetRef);
-  order.splice(toIdx,0,slotRef);
+// Il riferimento di ogni riga "riordinabile" (evento Google/Dojo o task) attualmente nel DOM di
+// quel giorno, nell'ordine in cui compaiono ora — comprende anche le righe ancora dentro i loro
+// contenitori di default (.gcal-day-events/.dojo-day-events), non solo quelle già "estratte".
+function currentDayRowOrder(dayCard){
+  return [...dayCard.querySelectorAll("[data-ext-ref],[data-task-id]")].map(r=>
+    r.dataset.extRef || ("task:"+r.dataset.taskId)
+  );
+}
+// Applica, a fine costruzione del giorno, l'ordine personalizzato eventualmente salvato: sposta
+// fisicamente (appendChild, che funziona anche estraendo una riga dal suo contenitore di default)
+// ogni riga riordinabile nella sequenza voluta. Le righe non ancora presenti nell'ordine salvato
+// (un task o un evento nuovo, mai trascinato) restano semplicemente nella loro posizione naturale,
+// in coda. Se non è mai stato trascinato nulla per questo giorno, non tocca nulla.
+function applyDayOrder(dayCard, dateStr){
+  const saved = dayOrderFor(dateStr);
+  if(!saved.length) return;
+  const rows = [...dayCard.querySelectorAll("[data-ext-ref],[data-task-id]")];
+  const byRef = new Map();
+  const naturalRefs = [];
+  rows.forEach(r=>{
+    const ref = r.dataset.extRef || ("task:"+r.dataset.taskId);
+    byRef.set(ref, r);
+    naturalRefs.push(ref);
+  });
+  const seen = new Set();
+  const finalRefs = [];
+  saved.forEach(ref=>{ if(byRef.has(ref) && !seen.has(ref)){ finalRefs.push(ref); seen.add(ref); } });
+  naturalRefs.forEach(ref=>{ if(!seen.has(ref)){ finalRefs.push(ref); seen.add(ref); } });
+  finalRefs.forEach(ref=> dayCard.appendChild(byRef.get(ref)));
+  // "aggiungi task" deve restare sempre l'ultima riga: se questa funzione viene richiamata di
+  // nuovo più tardi (es. quando un evento Google/Dojo arriva in ritardo da una chiamata di rete
+  // ancora in corso, dopo che "aggiungi task" è già stato aggiunto) la rimette in fondo.
+  const addLine = [...dayCard.children].find(c=>c.classList && c.classList.contains("add-line"));
+  if(addLine) dayCard.appendChild(addLine);
+}
+// Sposta "slotRef" (la riga che stai trascinando) subito prima di "targetRef" (la riga su cui la
+// rilasci), partendo dall'ordine REALE e COMPLETO attualmente visibile in quel giorno (task
+// compresi) — non da un elenco parziale delle sole righe già toccate in precedenza: è proprio
+// l'elenco parziale che in passato faceva "annullare" lo spostamento quando si trascinava un
+// evento Google/Dojo più in basso, verso un task, perché l'operazione finiva per ricostruire
+// l'ordine di partenza invece di cambiarlo davvero.
+function reorderDaySlot(dayCard, dateStr, slotRef, targetRef){
+  const order = currentDayRowOrder(dayCard).filter(r=>r!==slotRef);
+  let idx = targetRef==null ? order.length : order.indexOf(targetRef);
+  if(idx===-1) idx = order.length;
+  order.splice(idx,0,slotRef);
+  state.dayOrder = state.dayOrder || {};
+  state.dayOrder[dateStr] = order;
   store.setQuiet(privKey("dayOrder"), state.dayOrder);
 }
-// Inserisce la riga di un evento Google/Dojo nel punto giusto dentro dayCard quando la sua
-// posizione è stata personalizzata (vedi dayOrderFor): cerca, dopo il proprio riferimento
-// nell'ordine salvato, il primo elemento già presente nel DOM (un altro evento, o un task tramite
-// il suo "data-task-id") e si inserisce subito prima; altrimenti va in fondo, prima di "aggiungi
-// task". Se la posizione non è mai stata personalizzata, il chiamante non usa questa funzione: la
-// riga resta semplicemente nel suo contenitore storico (eventi Google/Dojo prima dei task).
-function insertExternalDayRow(dayCard, dateStr, slotRef, row){
-  row.dataset.day = dateStr;
-  row.dataset.extRef = slotRef;
-  const order = dayOrderFor(dateStr);
-  const idx = order.indexOf(slotRef);
-  const kids = [...dayCard.children];
-  let refNode = null;
-  for(let j=idx+1; j<order.length && !refNode; j++){
-    const ref = order[j];
-    refNode = kids.find(c=>{
-      if(!c.dataset) return false;
-      if(c.dataset.extRef===ref) return true;
-      if(ref.indexOf("task:")===0 && c.dataset.taskId===ref.slice(5)) return true;
-      return false;
-    }) || null;
-  }
-  if(!refNode) refNode = kids.find(c=>c.classList && c.classList.contains("add-line")) || null;
-  dayCard.insertBefore(row, refNode);
-}
 // Drag & drop per le righe di eventi Google/Dojo: funziona come attachTaskDrag ma riconosce come
-// bersaglio valido sia un'altra riga esterna ("data-ext-ref") sia un task ("data-task-id"), e
-// rifiuta il rilascio se il bersaglio appartiene a un giorno diverso — per questi eventi, legati a
-// una data precisa, ha senso solo riordinarli all'interno dello stesso giorno, mai spostarli altrove.
-function attachExternalRowDrag(handle, row, dateStr, slotRef, refreshFn){
+// bersaglio valido sia un'altra riga esterna ("data-ext-ref") sia un task ("data-task-id"); se non
+// sei sopra nessuna riga ma sei comunque nello spazio del giorno (es. sotto l'ultimo task), il
+// rilascio sposta la riga in fondo a tutto. Rifiuta il rilascio se il bersaglio appartiene a un
+// giorno diverso — per questi eventi, legati a una data precisa, ha senso solo riordinarli
+// all'interno dello stesso giorno, mai spostarli altrove.
+function attachExternalRowDrag(dayCard, handle, row, dateStr, slotRef, refreshFn){
   row.dataset.day = dateStr;
   row.dataset.extRef = slotRef;
   function resolveTarget(e){
     const under = document.elementFromPoint(e.clientX, e.clientY);
-    return under && (under.closest("[data-ext-ref]") || under.closest("[data-task-id]"));
+    if(!under) return null;
+    return under.closest("[data-ext-ref]") || under.closest("[data-task-id]") || under.closest("[data-day-drop]");
   }
   bindPointerDragSource(handle, row, (e)=>{
-    document.querySelectorAll(".drag-over").forEach(el=>el.classList.remove("drag-over"));
-    const target = resolveTarget(e);
-    if(target && target!==row) target.classList.add("drag-over");
-  }, (e)=>{
-    document.querySelectorAll(".drag-over").forEach(el=>el.classList.remove("drag-over"));
+    document.querySelectorAll(".drag-over, .day-card-drop-target").forEach(el=>el.classList.remove("drag-over","day-card-drop-target"));
     const target = resolveTarget(e);
     if(!target || target===row) return;
-    if(target.dataset.day !== dateStr) return;
-    const targetRef = target.dataset.extRef || ("task:"+target.dataset.taskId);
-    if(targetRef===slotRef) return;
-    reorderDaySlot(dateStr, slotRef, targetRef);
+    if(target.dataset.extRef || target.dataset.taskId) target.classList.add("drag-over");
+    else target.classList.add("day-card-drop-target");
+  }, (e)=>{
+    document.querySelectorAll(".drag-over, .day-card-drop-target").forEach(el=>el.classList.remove("drag-over","day-card-drop-target"));
+    const target = resolveTarget(e);
+    if(!target || target===row) return;
+    if(target.dataset.extRef || target.dataset.taskId){
+      if(target.dataset.day !== dateStr) return;
+      const targetRef = target.dataset.extRef || ("task:"+target.dataset.taskId);
+      if(targetRef===slotRef) return;
+      reorderDaySlot(dayCard, dateStr, slotRef, targetRef);
+    } else {
+      if(target.dataset.dayDrop !== dateStr) return;
+      reorderDaySlot(dayCard, dateStr, slotRef, null);
+    }
     refreshFn();
   });
 }
@@ -5269,6 +5291,9 @@ function buildDayRow(main, dateStr, isToday, isHistory){
     if(state.dashboard.showCompleted===false && t.done) return;
     dayCard.appendChild(renderTaskBlock(main, dateStr, t, i));
   });
+  // Applica qui, dopo che righe esterne e task sono tutte presenti ma prima di "aggiungi task",
+  // l'ordine personalizzato eventualmente salvato trascinando (vedi applyDayOrder).
+  if(!isHistory) applyDayOrder(dayCard, dateStr);
   if(!isHistory){
     const addLine = el("div",{class:"add-line"});
     const input = el("input",{type:"text", placeholder:"aggiungi task… (Tab per sotto-task)", "data-day":dateStr, enterkeyhint:"done"});
@@ -5321,7 +5346,7 @@ function renderTaskBlock(main, day, t, i){
   const tasks = state.dashboard.days[day];
   const wrap = el("div",{class:"task-block"});
   // Marcatori usati solo per agganciarci la posizione degli eventi Google/Dojo quando li trascini
-  // tra i tuoi task (vedi insertExternalDayRow/attachExternalRowDrag): non cambiano in alcun modo
+  // tra i tuoi task (vedi applyDayOrder/attachExternalRowDrag): non cambiano in alcun modo
   // il drag & drop già esistente dei task, che resta gestito da attachTaskDrag come sempre.
   wrap.dataset.taskId = t.id || "";
   wrap.dataset.day = day;
