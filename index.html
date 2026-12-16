@@ -574,6 +574,7 @@ textarea{resize:vertical;}
 .drag-grip:active{cursor:grabbing;}
 .task-item.dragging, .check-item.pack-item.dragging, .note-item.dragging, .cat-block.dragging{opacity:.4;}
 .task-item.drag-over, .check-item.pack-item.drag-over, .note-item.drag-over, .cat-block.drag-over{background:rgba(51,80,63,0.09); border-radius:7px;}
+.task-item.drag-over-after{box-shadow: inset 0 -3px 0 0 var(--forest);}
 .add-line{
   display:flex; gap:8px; margin-top:8px;
 }
@@ -3779,16 +3780,24 @@ function applyDayOrder(dayCard, dateStr){
   const addLine = [...dayCard.children].find(c=>c.classList && c.classList.contains("add-line"));
   if(addLine) dayCard.appendChild(addLine);
 }
-// Sposta "slotRef" (la riga che stai trascinando) subito prima di "targetRef" (la riga su cui la
-// rilasci), partendo dall'ordine REALE e COMPLETO attualmente visibile in quel giorno (task
-// compresi) — non da un elenco parziale delle sole righe già toccate in precedenza: è proprio
-// l'elenco parziale che in passato faceva "annullare" lo spostamento quando si trascinava un
-// evento Google/Dojo più in basso, verso un task, perché l'operazione finiva per ricostruire
-// l'ordine di partenza invece di cambiarlo davvero.
-function reorderDaySlot(dayCard, dateStr, slotRef, targetRef){
+// Sposta "slotRef" (la riga che stai trascinando) subito prima o subito dopo "targetRef" (la
+// riga su cui la rilasci — "after" lo decide chi chiama, in base a se hai rilasciato sulla metà
+// alta o bassa di quella riga: altrimenti rilasciare sull'ULTIMA riga dell'elenco potrebbe solo
+// metterti penultimo, senza alcun modo di diventare davvero ultimo), partendo dall'ordine REALE e
+// COMPLETO attualmente visibile in quel giorno (task compresi) — non da un elenco parziale delle
+// sole righe già toccate in precedenza: è proprio l'elenco parziale che in passato faceva
+// "annullare" lo spostamento quando si trascinava un evento Google/Dojo più in basso, verso un
+// task, perché l'operazione finiva per ricostruire l'ordine di partenza invece di cambiarlo
+// davvero.
+function reorderDaySlot(dayCard, dateStr, slotRef, targetRef, after){
   const order = currentDayRowOrder(dayCard).filter(r=>r!==slotRef);
-  let idx = targetRef==null ? order.length : order.indexOf(targetRef);
-  if(idx===-1) idx = order.length;
+  let idx;
+  if(targetRef==null){ idx = order.length; }
+  else {
+    idx = order.indexOf(targetRef);
+    if(idx===-1) idx = order.length;
+    else if(after) idx = idx+1;
+  }
   order.splice(idx,0,slotRef);
   state.dayOrder = state.dayOrder || {};
   state.dayOrder[dateStr] = order;
@@ -3808,21 +3817,31 @@ function attachExternalRowDrag(dayCard, handle, row, dateStr, slotRef, refreshFn
     if(!under) return null;
     return under.closest("[data-ext-ref]") || under.closest("[data-task-id]") || under.closest("[data-day-drop]");
   }
+  // Sei sulla metà bassa della riga bersaglio? Allora vuoi inserirti DOPO, non prima — è quello
+  // che ti serve per poter diventare davvero l'ultima riga rilasciando sull'ultima della lista.
+  function isAfterHalf(e, target){
+    const rect = target.getBoundingClientRect();
+    return (e.clientY - rect.top) > rect.height/2;
+  }
+  function clearHighlight(){
+    document.querySelectorAll(".drag-over, .drag-over-after, .day-card-drop-target").forEach(el=>el.classList.remove("drag-over","drag-over-after","day-card-drop-target"));
+  }
   bindPointerDragSource(handle, row, (e)=>{
-    document.querySelectorAll(".drag-over, .day-card-drop-target").forEach(el=>el.classList.remove("drag-over","day-card-drop-target"));
+    clearHighlight();
     const target = resolveTarget(e);
     if(!target || target===row) return;
-    if(target.dataset.extRef || target.dataset.taskId) target.classList.add("drag-over");
+    if(target.dataset.extRef || target.dataset.taskId) target.classList.add(isAfterHalf(e,target) ? "drag-over-after" : "drag-over");
     else target.classList.add("day-card-drop-target");
   }, (e)=>{
-    document.querySelectorAll(".drag-over, .day-card-drop-target").forEach(el=>el.classList.remove("drag-over","day-card-drop-target"));
     const target = resolveTarget(e);
+    const after = target ? isAfterHalf(e, target) : false;
+    clearHighlight();
     if(!target || target===row) return;
     if(target.dataset.extRef || target.dataset.taskId){
       if(target.dataset.day !== dateStr) return;
       const targetRef = target.dataset.extRef || ("task:"+target.dataset.taskId);
       if(targetRef===slotRef) return;
-      reorderDaySlot(dayCard, dateStr, slotRef, targetRef);
+      reorderDaySlot(dayCard, dateStr, slotRef, targetRef, after);
     } else {
       if(target.dataset.dayDrop !== dateStr) return;
       reorderDaySlot(dayCard, dateStr, slotRef, null);
