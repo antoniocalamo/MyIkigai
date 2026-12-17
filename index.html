@@ -1353,6 +1353,17 @@ input.pack-num{
 .priorities-progress-fill{height:100%; border-radius:4px; transition:width .3s ease;}
 .priorities-next-level{font-size:10.5px; color:var(--ink-soft); margin-top:5px;}
 
+/* ---- Control Room KPI card (soglie di prezzo investimenti) ---- */
+.invest-threshold-list{
+  margin-top:6px; display:flex; flex-direction:column; gap:4px;
+  max-height:72px; overflow-y:auto;
+}
+.invest-threshold-row{display:flex; align-items:center; gap:6px; font-size:11.5px; cursor:pointer; min-height:18px; flex-shrink:0; min-width:0;}
+.invest-threshold-symbol{font-family:'IBM Plex Mono',monospace; font-weight:700; flex-shrink:0;}
+.invest-threshold-price{font-family:'IBM Plex Mono',monospace; color:var(--ink-soft); flex-shrink:0; white-space:nowrap;}
+.invest-threshold-badge{font-weight:700; margin-left:auto; white-space:nowrap; flex-shrink:0; color:#B3352A;}
+.invest-threshold-range{margin-left:auto; color:var(--ink-soft); font-size:10.5px; white-space:nowrap; flex-shrink:0; overflow:hidden; text-overflow:ellipsis;}
+
 /* ---- Finanze ---- */
 .finance-reminder-banner{
   background:var(--mustard); color:#2b2110; font-size:13px; font-weight:600;
@@ -2316,7 +2327,9 @@ const KPI_CATALOG = {
     compute: ()=>{
       const items = state.dashboard.monthlyPriorities.items;
       return items.length ? (items.filter(i=>i.done).length+"/"+items.length) : "0";
-    } }
+    } },
+  investThresholds: { label:"soglie di prezzo investimenti (Control Room)", icon:ICON_BELL, color:"var(--mustard)",
+    compute: ()=> "" }
 };
 const DEFAULT_KPI_SELECTION = ["monthlyPriorities","ortoWater","ortoFertilize","netWorth"];
 const PROJECT_STAT_LABELS = {
@@ -3335,6 +3348,13 @@ async function loadAll(){
   }
   if(state.dashboard.kpiSelection.includes("financeGrowth")){
     state.dashboard.kpiSelection = state.dashboard.kpiSelection.filter(k=>k!=="financeGrowth");
+  }
+  // Aggiunta una tantum del nuovo widget "Control Room" (soglie investimenti) al primo accesso
+  // dopo averlo introdotto, così compare subito in Home senza dover passare da "Preferenze
+  // vista": il flag evita di rimetterlo ogni volta se poi lo si toglie volutamente da lì.
+  if(!state.dashboard.investThresholdsWidgetAdded){
+    state.dashboard.investThresholdsWidgetAdded = true;
+    if(!state.dashboard.kpiSelection.includes("investThresholds")) state.dashboard.kpiSelection.push("investThresholds");
   }
   if(!state.dashboard.monthlyPriorities){
     state.dashboard.monthlyPriorities = { hidden:false, items:[] };
@@ -4450,6 +4470,31 @@ function adjustMonthlyPriorityPoints(mp, delta){
   ensureMonthlyPriorityPoints(mp);
   mp.points = Math.max(0, mp.points + delta);
 }
+// Apre una scheda della barra laterale da codice (non da un click diretto sulla sua linguetta),
+// stesso identico meccanismo usato in giro per i link delle notifiche: toglie "active" da tutte
+// le linguette, la mette su quella voluta, poi disegna quella scheda.
+function goToTab(tabName){
+  document.querySelectorAll(".tab").forEach(t=>t.classList.remove("active"));
+  const btn = document.querySelector('.tab[data-tab="'+tabName+'"]');
+  if(btn) btn.classList.add("active");
+  render(tabName);
+}
+// Per il widget "Control Room" (vedi statCard, kpiKey "investThresholds"): dice se il titolo ha
+// già superato una soglia ("above"/"below", con il testo da mostrare), è ancora dentro i limiti
+// impostati ("ok", col riepilogo delle soglie) o non ha ancora un prezzo disponibile ("none").
+function investThresholdStatus(inv){
+  if(inv.lastPrice==null) return {state:"none", text:"prezzo non disponibile"};
+  if(inv.alertAbove!=null && inv.lastPrice>=inv.alertAbove){
+    return {state:"above", text:"sopra "+fmtNativeAmount(inv.alertAbove, inv.currency)};
+  }
+  if(inv.alertBelow!=null && inv.lastPrice<=inv.alertBelow){
+    return {state:"below", text:"sotto "+fmtNativeAmount(inv.alertBelow, inv.currency)};
+  }
+  const parts = [];
+  if(inv.alertAbove!=null) parts.push("↑"+fmtNativeAmount(inv.alertAbove, inv.currency));
+  if(inv.alertBelow!=null) parts.push("↓"+fmtNativeAmount(inv.alertBelow, inv.currency));
+  return {state:"ok", text:parts.join(" · ")};
+}
 function statCard(kpiKey){
   const def = KPI_CATALOG[kpiKey];
   if(!def) return null;
@@ -4546,6 +4591,38 @@ function statCard(kpiKey){
     card.appendChild(el("div",{class:"priorities-next-level"}, ptsToNext+" pt al livello "+(level+1)));
     card.style.cursor = "pointer";
     card.addEventListener("click",(e)=>{ if(e.target.tagName==="INPUT") return; openMonthlyPrioritiesModal(); });
+  } else if(kpiKey==="investThresholds"){
+    card.classList.add("stat-card-invest-thresholds");
+    card.appendChild(el("div",{class:"stat-icon", style:`color:${def.color}`, html:def.icon}));
+    // Solo i titoli non manuali (il prezzo si aggiorna da solo) su cui è stata impostata almeno
+    // una soglia "avvisa sopra/sotto" in Finanze > Investimenti — esattamente quelli per cui ha
+    // senso un "colpo d'occhio", gli altri non cambiano mai prezzo o non hanno nulla da guardare.
+    const watched = (state.finance.investments||[]).filter(inv=> !inv.manual && (inv.alertAbove!=null || inv.alertBelow!=null));
+    const listWrap = el("div",{class:"invest-threshold-list"});
+    if(!watched.length){
+      listWrap.appendChild(el("div",{class:"priorities-empty"},"Nessuna soglia impostata — vai su Finanze › Investimenti"));
+    } else {
+      const withStatus = watched.map(inv=>({inv, status: investThresholdStatus(inv)}));
+      // I titoli che hanno già superato (sopra o sotto) la soglia salgono in cima: sono quelli
+      // che vuoi notare per primi, non vanno persi in fondo a un elenco lungo.
+      const statusRank = {above:0, below:0, ok:1, none:2};
+      withStatus.sort((a,b)=> statusRank[a.status.state]-statusRank[b.status.state]);
+      withStatus.forEach(({inv,status})=>{
+        const row = el("div",{class:"invest-threshold-row invest-threshold-"+status.state});
+        row.appendChild(el("span",{class:"invest-threshold-symbol"}, inv.symbol));
+        row.appendChild(el("span",{class:"invest-threshold-price"}, inv.lastPrice!=null ? fmtNativeAmount(inv.lastPrice, inv.currency) : "—"));
+        if(status.state==="above" || status.state==="below"){
+          row.appendChild(el("span",{class:"invest-threshold-badge"}, (status.state==="above"?"▲ ":"▼ ")+status.text));
+        } else {
+          row.appendChild(el("span",{class:"invest-threshold-range"}, status.text));
+        }
+        row.addEventListener("click",(e)=>{ e.stopPropagation(); goToTab("finanze"); });
+        listWrap.appendChild(row);
+      });
+    }
+    card.appendChild(listWrap);
+    card.style.cursor = "pointer";
+    card.addEventListener("click", ()=> goToTab("finanze"));
   } else {
     card.appendChild(el("div",{class:"stat-icon", style:`color:${def.color}`, html:def.icon}));
     card.appendChild(el("div",{class:"stat-value"}, String(def.compute())));
