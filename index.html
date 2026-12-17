@@ -1268,7 +1268,7 @@ input.pack-num{
   box-shadow:var(--shadow); border:1px solid var(--line);
   border-left:4px solid var(--forest);
   transition: transform .15s ease, box-shadow .15s ease;
-  min-width:0;
+  min-width:0; min-height:140px; box-sizing:border-box;
 }
 .stat-card:hover{ transform:translateY(-2px); box-shadow:0 6px 16px rgba(35,48,42,0.14); }
 .kpi-draggable{position:relative;}
@@ -1358,11 +1358,14 @@ input.pack-num{
   margin-top:6px; display:flex; flex-direction:column; gap:4px;
   max-height:72px; overflow-y:auto;
 }
-.invest-threshold-row{display:flex; align-items:center; gap:6px; font-size:11.5px; cursor:pointer; min-height:18px; flex-shrink:0; min-width:0;}
+.invest-threshold-row{display:flex; align-items:center; gap:6px; font-size:11.5px; cursor:pointer; min-height:18px; flex-shrink:0; min-width:0; border-radius:7px; padding:0 4px; margin:0 -4px;}
 .invest-threshold-symbol{font-family:'IBM Plex Mono',monospace; font-weight:700; flex-shrink:0;}
 .invest-threshold-price{font-family:'IBM Plex Mono',monospace; color:var(--ink-soft); flex-shrink:0; white-space:nowrap;}
-.invest-threshold-badge{font-weight:700; margin-left:auto; white-space:nowrap; flex-shrink:0; color:#B3352A;}
-.invest-threshold-range{margin-left:auto; color:var(--ink-soft); font-size:10.5px; white-space:nowrap; flex-shrink:0; overflow:hidden; text-overflow:ellipsis;}
+.invest-threshold-badge{font-weight:700; margin-left:auto; white-space:nowrap; color:var(--rust); min-width:0; overflow:hidden; text-overflow:ellipsis;}
+.invest-threshold-range{margin-left:auto; color:var(--ink-soft); font-size:10.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0;}
+/* righe che hanno già superato la soglia: stesso trattamento visivo dei task "urgenti" altrove nell'app */
+.invest-threshold-row.invest-threshold-above, .invest-threshold-row.invest-threshold-below{background:rgba(140,58,38,0.09);}
+.invest-threshold-row.invest-threshold-above .invest-threshold-price, .invest-threshold-row.invest-threshold-below .invest-threshold-price{color:var(--rust);}
 
 /* ---- Finanze ---- */
 .finance-reminder-banner{
@@ -2328,7 +2331,7 @@ const KPI_CATALOG = {
       const items = state.dashboard.monthlyPriorities.items;
       return items.length ? (items.filter(i=>i.done).length+"/"+items.length) : "0";
     } },
-  investThresholds: { label:"soglie di prezzo investimenti (Control Room)", icon:ICON_BELL, color:"var(--mustard)",
+  investThresholds: { label:"soglie di prezzo investimenti", icon:ICON_BELL, color:"var(--mustard)",
     compute: ()=> "" }
 };
 const DEFAULT_KPI_SELECTION = ["monthlyPriorities","ortoWater","ortoFertilize","netWorth"];
@@ -4612,9 +4615,9 @@ function statCard(kpiKey){
         row.appendChild(el("span",{class:"invest-threshold-symbol"}, inv.symbol));
         row.appendChild(el("span",{class:"invest-threshold-price"}, inv.lastPrice!=null ? fmtNativeAmount(inv.lastPrice, inv.currency) : "—"));
         if(status.state==="above" || status.state==="below"){
-          row.appendChild(el("span",{class:"invest-threshold-badge"}, (status.state==="above"?"▲ ":"▼ ")+status.text));
+          row.appendChild(el("span",{class:"invest-threshold-badge", title:inv.symbol+" ha superato la soglia: "+status.text}, "⚠️ "+status.text));
         } else {
-          row.appendChild(el("span",{class:"invest-threshold-range"}, status.text));
+          row.appendChild(el("span",{class:"invest-threshold-range", title:status.text}, status.text));
         }
         row.addEventListener("click",(e)=>{ e.stopPropagation(); goToTab("finanze"); });
         listWrap.appendChild(row);
