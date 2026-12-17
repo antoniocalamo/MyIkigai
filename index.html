@@ -4478,6 +4478,12 @@ function goToTab(tabName){
   if(btn) btn.classList.add("active");
   render(tabName);
 }
+// Titoli non manuali (il prezzo si aggiorna da solo) con almeno una soglia "avvisa sopra/sotto"
+// impostata in Finanze > Investimenti — usato sia dal widget Control Room sia dall'aggiornamento
+// automatico più frequente dedicato alle soglie (vedi initPriceAlertMonitor).
+function investmentsWithThreshold(){
+  return (state.finance.investments||[]).filter(inv=> !inv.manual && (inv.alertAbove!=null || inv.alertBelow!=null));
+}
 // Per il widget "Control Room" (vedi statCard, kpiKey "investThresholds"): dice se il titolo ha
 // già superato una soglia ("above"/"below", con il testo da mostrare), è ancora dentro i limiti
 // impostati ("ok", col riepilogo delle soglie) o non ha ancora un prezzo disponibile ("none").
@@ -4598,7 +4604,7 @@ function statCard(kpiKey){
     // Solo i titoli non manuali (il prezzo si aggiorna da solo) su cui è stata impostata almeno
     // una soglia "avvisa sopra/sotto" in Finanze > Investimenti — esattamente quelli per cui ha
     // senso un "colpo d'occhio", gli altri non cambiano mai prezzo o non hanno nulla da guardare.
-    const watched = (state.finance.investments||[]).filter(inv=> !inv.manual && (inv.alertAbove!=null || inv.alertBelow!=null));
+    const watched = investmentsWithThreshold();
     const listWrap = el("div",{class:"invest-threshold-list"});
     if(!watched.length){
       listWrap.appendChild(el("div",{class:"priorities-empty"},"Nessuna soglia impostata — vai su Finanze › Investimenti"));
@@ -10006,7 +10012,7 @@ function openManualPriceUpdateModal(inv){
 // Supabase, fuori da questo file.
 async function refreshInvestmentPrices(opts){
   const silent = !!(opts && opts.silent);
-  const invs = (opts && opts.only) ? [opts.only] : (state.finance.investments || []);
+  const invs = (opts && opts.only) ? (Array.isArray(opts.only) ? opts.only : [opts.only]) : (state.finance.investments || []);
   const fxCache = {};
   async function getFxRate(currency){
     if(!currency || currency==="EUR") return 1;
@@ -10059,7 +10065,13 @@ async function refreshInvestmentPrices(opts){
   if(!silent && failures.length){
     await alertModal("Non sono riuscito ad aggiornare automaticamente: "+failures.join(", ")+".\nUsa l'icona 💰 sulla riga per aggiornarne il prezzo a mano.");
   }
-  if(!silent || currentRenderedTab==="finanze") render("finanze");
+  // In silent (automatico in background) ridisegna solo se sei su una scheda che mostra questi
+  // prezzi — Finanze o la Home (il tab si chiama "dashboard" internamente, widget Control Room)
+  // — altrimenti il nuovo prezzo resterebbe salvato ma invisibile finché non cambi scheda. Se non
+  // è silenzioso (es. click manuale), vai sempre su Finanze: è lì che si trova il controllo che
+  // l'ha richiesto.
+  if(!silent) render("finanze");
+  else if(currentRenderedTab==="finanze" || currentRenderedTab==="dashboard") render(currentRenderedTab);
 }
 
 // Confronta l'ultimo prezzo con le soglie impostate (se ce ne sono): se le supera e non
@@ -10121,6 +10133,15 @@ function initPriceAlertMonitor(){
   setInterval(()=>{
     if(state.finance.investAutoPriceEnabled) refreshInvestmentPrices({silent:true});
   }, 60*60*1000);
+  // Solo per i titoli con una soglia impostata (quelli del widget Control Room in Home) un giro
+  // più frequente, ogni 15 minuti: sono in genere pochi, quindi il consumo della quota gratuita
+  // del servizio prezzi resta contenuto anche con un controllo più ravvicinato. Il resto del
+  // portafoglio (senza soglie) continua ad aggiornarsi solo ogni ora, come sopra.
+  setInterval(()=>{
+    if(!state.finance.investAutoPriceEnabled) return;
+    const watched = investmentsWithThreshold();
+    if(watched.length) refreshInvestmentPrices({silent:true, only:watched});
+  }, 15*60*1000);
 }
 
 // Controlla le scadenze ("end") delle attività Progetti non completate e avvisa nel pannello
