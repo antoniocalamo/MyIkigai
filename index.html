@@ -1291,11 +1291,6 @@ input.pack-num{
 }
 .stat-label{font-family:'Inter',sans-serif; font-size:11.5px; color:var(--ink-soft); margin-top:4px;}
 .stat-weather{font-family:'IBM Plex Mono',monospace; font-size:10.5px; color:var(--teal); margin-top:5px;}
-.stat-weather-head{display:flex; align-items:center; gap:6px; margin-top:5px;}
-.stat-weather-head .stat-weather{margin-top:0;}
-.stat-label-weather-row{display:flex; align-items:baseline; justify-content:space-between; gap:4px 10px; flex-wrap:wrap; margin-top:4px;}
-.stat-label-weather-row .stat-label{margin-top:0;}
-.stat-label-weather-row .stat-weather-head{margin-top:0;}
 .stat-weather-gear{width:12px; height:12px; opacity:.4; cursor:pointer; flex-shrink:0; color:var(--ink-soft);}
 .stat-weather-gear:hover{opacity:.8;}
 .stat-weather-gear svg{width:100%; height:100%; display:block;}
@@ -1616,8 +1611,6 @@ input.cashflow-item-occ-input{
 .box-edit-icon svg{width:100%; height:100%;}
 
 /* ---- KPI settings ---- */
-.finance-networth-kpi-row{display:flex; align-items:baseline; gap:10px; flex-wrap:wrap;}
-.finance-networth-kpi-label{font-family:'Fraunces',serif; font-size:13px; font-weight:600; color:var(--ink-soft);}
 .finance-growth-grid{display:grid; grid-template-columns:auto 1fr 1fr; gap:4px 10px; margin-top:10px; align-items:center;}
 .finance-growth-grid .fg-head{font-size:10px; color:var(--ink-soft); text-align:right; font-weight:600; text-transform:uppercase; letter-spacing:.03em;}
 .finance-growth-grid .fg-label{font-size:11.5px; color:var(--ink-soft);}
@@ -1698,7 +1691,10 @@ input.cashflow-item-occ-input{
 .day-card-history{border-style:dashed;}
 
 /* ---- Net worth eye toggle ---- */
-.stat-card-head{display:flex; align-items:flex-start; justify-content:space-between;}
+.stat-card-head{display:flex; align-items:flex-start; justify-content:space-between; margin-bottom:8px;}
+.stat-card-head-title{display:flex; align-items:center; gap:7px; min-width:0;}
+.stat-card-head-title .stat-icon{margin-bottom:0; flex-shrink:0;}
+.stat-card-head-title-text{font-family:'Inter',sans-serif; font-size:11.5px; color:var(--ink-soft); min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
 .eye-toggle{cursor:pointer; width:16px; height:16px; color:var(--ink-soft); opacity:.65; flex-shrink:0;}
 .eye-toggle:hover{opacity:1;}
 .eye-toggle svg{width:100%; height:100%; display:block;}
@@ -4498,13 +4494,24 @@ function investThresholdStatus(inv){
   if(inv.alertBelow!=null) parts.push("↓"+fmtNativeAmount(inv.alertBelow, inv.currency));
   return {state:"ok", text:parts.join(" · ")};
 }
+// Intestazione comune a tutte le card dei widget: icona + titolo sempre in cima e a sinistra,
+// con un eventuale controllo proprio della card (occhio, dado "un'altra", ingranaggio meteo, ecc.)
+// appeso a destra sulla stessa riga — invece di avere l'icona sola in cima e il titolo come
+// didascalia in fondo, come succedeva prima.
+function cardHeadWithTitle(def, extraRightEl){
+  const head = el("div",{class:"stat-card-head"});
+  const left = el("div",{class:"stat-card-head-title"});
+  left.appendChild(el("div",{class:"stat-icon", style:`color:${def.color}`, html:def.icon}));
+  left.appendChild(el("span",{class:"stat-card-head-title-text"}, def.label));
+  head.appendChild(left);
+  if(extraRightEl) head.appendChild(extraRightEl);
+  return head;
+}
 function statCard(kpiKey){
   const def = KPI_CATALOG[kpiKey];
   if(!def) return null;
   const card = el("div",{class:"stat-card", style:`border-left-color:${def.color}`});
   if(def.isNetWorth){
-    const head = el("div",{class:"stat-card-head"});
-    head.appendChild(el("div",{class:"stat-icon", style:`color:${def.color}`, html:def.icon}));
     const netWorthHidden = !!state.dashboard.netWorthHidden;
     const eye = el("span",{class:"eye-toggle", html: netWorthHidden ? ICON_EYE_OFF : ICON_EYE, title:"Mostra/nascondi"});
     eye.addEventListener("click", ()=>{
@@ -4512,22 +4519,17 @@ function statCard(kpiKey){
       store.setQuiet(privKey("dashboard"), state.dashboard);
       render("dashboard");
     });
-    head.appendChild(eye);
-    card.appendChild(head);
-    const valueRow = el("div",{class:"finance-networth-kpi-row"});
-    valueRow.appendChild(el("span",{class:"finance-networth-kpi-label"},"Patrimonio netto"));
-    valueRow.appendChild(el("div",{class:"stat-value"}, netWorthHidden ? "•••••" : def.compute()));
-    card.appendChild(valueRow);
+    card.appendChild(cardHeadWithTitle(def, eye));
+    card.appendChild(el("div",{class:"stat-value"}, netWorthHidden ? "•••••" : def.compute()));
     if(!netWorthHidden){
       const grid = renderFinanceDeltaGrid();
       if(grid) card.appendChild(grid);
     }
   } else if(kpiKey==="goodThing"){
-    const head = el("div",{class:"stat-card-head"});
-    head.appendChild(el("div",{class:"stat-icon", style:`color:${def.color}`, html:def.icon}));
     const candidates = collectGoodThingCandidates();
+    let shuffleBtn = null;
     if(candidates.length>1){
-      const shuffleBtn = el("span",{class:"eye-toggle", title:"Un'altra"}, "🔀");
+      shuffleBtn = el("span",{class:"eye-toggle", title:"Un'altra"}, "🔀");
       shuffleBtn.addEventListener("click",(e)=>{
         e.stopPropagation();
         let next;
@@ -4536,9 +4538,8 @@ function statCard(kpiKey){
         goodThingPick = next;
         render("dashboard");
       });
-      head.appendChild(shuffleBtn);
     }
-    card.appendChild(head);
+    card.appendChild(cardHeadWithTitle(def, shuffleBtn));
     if(!goodThingPick || !candidates.some(c=>c.text===goodThingPick.text && c.date===goodThingPick.date)){
       goodThingPick = candidates.length ? candidates[Math.floor(Math.random()*candidates.length)] : null;
     }
@@ -4552,12 +4553,6 @@ function statCard(kpiKey){
     const level = Math.floor(mp.points/50) + 1;
     const ptsToNext = 50 - (mp.points % 50);
     card.classList.add("stat-card-priorities");
-    const head = el("div",{class:"stat-card-head"});
-    const headLeft = el("div",{class:"priorities-level"});
-    headLeft.appendChild(el("div",{class:"stat-icon", style:`color:${def.color}`, html:def.icon}));
-    headLeft.appendChild(el("span",{class:"priorities-level-text"}, "Liv. "+level));
-    headLeft.appendChild(el("span",{class:"priorities-points-text"}, "· "+mp.points+" pt"));
-    head.appendChild(headLeft);
     const headRight = el("div",{class:"priorities-head-right"});
     const weekPct = computeStats().pct;
     headRight.appendChild(el("span",{class:"priorities-week-pct", title:"Task completati questa settimana"}, [
@@ -4565,8 +4560,11 @@ function statCard(kpiKey){
       document.createTextNode(" settimana")
     ]));
     if(allDone) headRight.appendChild(el("span",{class:"priorities-medal", title:"Tutte le priorità del mese raggiunte!"}, "🏆"));
-    head.appendChild(headRight);
-    card.appendChild(head);
+    card.appendChild(cardHeadWithTitle(def, headRight));
+    const levelRow = el("div",{class:"priorities-level"});
+    levelRow.appendChild(el("span",{class:"priorities-level-text"}, "Liv. "+level));
+    levelRow.appendChild(el("span",{class:"priorities-points-text"}, "· "+mp.points+" pt"));
+    card.appendChild(levelRow);
     const listWrap = el("div",{class:"priorities-inline-list"});
     if(!total){
       listWrap.appendChild(el("div",{class:"priorities-empty"},"Nessuna priorità impostata — clicca per aggiungerne"));
@@ -4596,7 +4594,7 @@ function statCard(kpiKey){
     card.addEventListener("click",(e)=>{ if(e.target.tagName==="INPUT") return; openMonthlyPrioritiesModal(); });
   } else if(kpiKey==="investThresholds"){
     card.classList.add("stat-card-invest-thresholds");
-    card.appendChild(el("div",{class:"stat-icon", style:`color:${def.color}`, html:def.icon}));
+    card.appendChild(cardHeadWithTitle(def));
     // Solo i titoli non manuali (il prezzo si aggiorna da solo) su cui è stata impostata almeno
     // una soglia "avvisa sopra/sotto" in Finanze > Investimenti — esattamente quelli per cui ha
     // senso un "colpo d'occhio", gli altri non cambiano mai prezzo o non hanno nulla da guardare.
@@ -4626,13 +4624,7 @@ function statCard(kpiKey){
     card.appendChild(listWrap);
     card.style.cursor = "pointer";
     card.addEventListener("click", ()=>{ financeSubTab="investimenti"; goToTab("finanze"); });
-  } else {
-    card.appendChild(el("div",{class:"stat-icon", style:`color:${def.color}`, html:def.icon}));
-    card.appendChild(el("div",{class:"stat-value"}, String(def.compute())));
-  }
-  if(kpiKey!=="ortoWater" && !def.isNetWorth) card.appendChild(el("div",{class:"stat-label"}, def.label));
-  if(kpiKey==="ortoWater"){
-    const weatherHead = el("div",{class:"stat-weather-head"});
+  } else if(kpiKey==="ortoWater"){
     const weatherLine = el("div",{class:"stat-weather"}, "meteo…");
     const gearBtn = el("span",{class:"stat-weather-gear stat-weather-gear-circle", html:ICON_GEAR, title:"Configura posizione meteo"});
     gearBtn.addEventListener("click",(e)=>{ e.stopPropagation(); openWeatherLocationModal({
@@ -4640,11 +4632,9 @@ function statCard(kpiKey){
       hint:"Vale solo per questo widget nella Dashboard, indipendente da quella dell'Orto.",
       onSaved: ()=>{ weatherCache=null; weatherCacheKey=null; }
     }); });
-    weatherHead.appendChild(weatherLine); weatherHead.appendChild(gearBtn);
-    const labelRow = el("div",{class:"stat-label-weather-row"});
-    labelRow.appendChild(el("div",{class:"stat-label"}, def.label));
-    labelRow.appendChild(weatherHead);
-    card.appendChild(labelRow);
+    card.appendChild(cardHeadWithTitle(def, gearBtn));
+    card.appendChild(el("div",{class:"stat-value"}, def.compute()));
+    card.appendChild(weatherLine);
     const forecastWrap = el("div",{class:"stat-weather-row"});
     const forecastRow = el("div",{class:"stat-weather-3d"});
     forecastWrap.appendChild(forecastRow);
@@ -4674,6 +4664,9 @@ function statCard(kpiKey){
       linkCol.appendChild(link);
       linkCol.appendChild(el("div",{class:"stat-weather-source"}, "Dati: Open-Meteo, link apre 3bmeteo.com"));
     });
+  } else {
+    card.appendChild(cardHeadWithTitle(def));
+    card.appendChild(el("div",{class:"stat-value"}, String(def.compute())));
   }
   return card;
 }
