@@ -1290,6 +1290,11 @@ input.pack-num{
   display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden;
 }
 .stat-label{font-family:'Inter',sans-serif; font-size:11.5px; color:var(--ink-soft); margin-top:4px;}
+.orto-care-lines{display:flex; flex-direction:column; gap:3px;}
+.orto-care-line{display:flex; align-items:center; gap:6px; font-family:'Inter',sans-serif; font-size:12px; color:var(--ink-soft); min-width:0;}
+.orto-care-icon{width:14px; height:14px; flex-shrink:0;}
+.orto-care-icon svg{width:100%; height:100%; display:block;}
+.orto-care-line b{font-family:'Fraunces',serif; font-weight:700; font-size:13.5px; color:var(--ink); margin-left:auto; white-space:nowrap;}
 .stat-weather{font-family:'IBM Plex Mono',monospace; font-size:10.5px; color:var(--teal); margin-top:5px;}
 .stat-weather-gear{width:12px; height:12px; opacity:.4; cursor:pointer; flex-shrink:0; color:var(--ink-soft);}
 .stat-weather-gear:hover{opacity:.8;}
@@ -2310,10 +2315,8 @@ const ICON_MOVE_TODAY = '<svg viewBox="0 0 24 24" fill="none" stroke="currentCol
 const ICON_HISTORY = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/><path d="M12 8v4l3 2"/></svg>';
 const ICON_EXTERNAL_LINK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17L17 7"/><path d="M9 7h8v8"/></svg>';
 const KPI_CATALOG = {
-  ortoWater: { label:"ultima innaffiata/pioggia orto", icon:ICON_DROP, color:"var(--teal)",
+  ortoWater: { label:"innaffiatura e concimazione orto", icon:ICON_DROP, color:"var(--teal)",
     compute: ()=> fmtDateShort(state.orto.lastWatered) },
-  ortoFertilize: { label:"ultima concimata (mensile)", icon:ICON_SPROUT, color:"var(--leaf)",
-    compute: ()=> fmtDateShort(state.orto.lastFertilized) },
   tireLast: { label:"ultimo intervento gomme", icon:ICON_TIRE, color:"var(--mustard)",
     compute: ()=> computeStats().lastTire },
   checklistActive: { label:"checklist viaggio/grigliata attive", icon:ICON_SUITCASE, color:"var(--slate)",
@@ -2330,7 +2333,7 @@ const KPI_CATALOG = {
   investThresholds: { label:"soglie di prezzo investimenti", icon:ICON_BELL, color:"var(--mustard)",
     compute: ()=> "" }
 };
-const DEFAULT_KPI_SELECTION = ["monthlyPriorities","ortoWater","ortoFertilize","netWorth"];
+const DEFAULT_KPI_SELECTION = ["monthlyPriorities","ortoWater","netWorth"];
 const PROJECT_STAT_LABELS = {
   progress: "Avanzamento medio",
   status: "Attività per stato",
@@ -3347,6 +3350,12 @@ async function loadAll(){
   }
   if(state.dashboard.kpiSelection.includes("financeGrowth")){
     state.dashboard.kpiSelection = state.dashboard.kpiSelection.filter(k=>k!=="financeGrowth");
+  }
+  // "ortoFertilize" è stato unito dentro "ortoWater" (un solo widget per innaffiatura+concimazione):
+  // tolto dal catalogo, va ripulito anche da qui per chi lo aveva già selezionato, altrimenti
+  // resterebbe un'icona "fantasma" in Preferenze vista finché non la si deseleziona a mano.
+  if(state.dashboard.kpiSelection.includes("ortoFertilize")){
+    state.dashboard.kpiSelection = state.dashboard.kpiSelection.filter(k=>k!=="ortoFertilize");
   }
   // Aggiunta una tantum del nuovo widget "Control Room" (soglie investimenti) al primo accesso
   // dopo averlo introdotto, così compare subito in Home senza dover passare da "Preferenze
@@ -4639,7 +4648,18 @@ function statCard(kpiKey){
       onSaved: ()=>{ weatherCache=null; weatherCacheKey=null; }
     }); });
     card.appendChild(cardHeadWithTitle(def, gearBtn));
-    card.appendChild(el("div",{class:"stat-value"}, def.compute()));
+    const careLines = el("div",{class:"orto-care-lines"});
+    careLines.appendChild(el("div",{class:"orto-care-line"}, [
+      el("span",{class:"orto-care-icon", style:"color:"+def.color, html:ICON_DROP}),
+      el("span",{},"Innaffiata"),
+      el("b",{}, fmtDateShort(state.orto.lastWatered))
+    ]));
+    careLines.appendChild(el("div",{class:"orto-care-line"}, [
+      el("span",{class:"orto-care-icon", style:"color:var(--leaf)", html:ICON_SPROUT}),
+      el("span",{},"Concimata"),
+      el("b",{}, fmtDateShort(state.orto.lastFertilized))
+    ]));
+    card.appendChild(careLines);
     card.appendChild(weatherLine);
     const forecastWrap = el("div",{class:"stat-weather-row"});
     const forecastRow = el("div",{class:"stat-weather-3d"});
