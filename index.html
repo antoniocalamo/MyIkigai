@@ -3694,17 +3694,6 @@ function bindPointerDragSource(handle, row, onMove, onEnd){
 }
 function attachRowDrag(handle, row, i, arr, onSave){
   row.dataset.dragIdx = i;
-  function resolveTarget(e){
-    const container = row.parentElement;
-    if(!container) return null;
-    const under = document.elementFromPoint(e.clientX, e.clientY);
-    let node = under;
-    while(node && node!==container){
-      if(node.parentElement===container && node.dataset && node.dataset.dragIdx!==undefined) return node;
-      node = node.parentElement;
-    }
-    return null;
-  }
   // Sei sulla metà bassa della riga bersaglio? Vuoi inserirti DOPO, non prima — senza questo non
   // c'è modo di rilasciare un elemento come ultimo della lista (rilasciare sull'ultima riga lo
   // metterebbe sempre e solo subito prima di quella).
@@ -3712,21 +3701,42 @@ function attachRowDrag(handle, row, i, arr, onSave){
     const rect = target.getBoundingClientRect();
     return (e.clientY - rect.top) > rect.height/2;
   }
+  // Risolve il bersaglio: una riga precisa sotto il dito/puntatore, oppure — se il punto è fuori
+  // da tutte le righe ma ancora dentro il contenitore (il margine sopra la prima riga o sotto
+  // l'ultima: senza questo, rilasciare lì non faceva assolutamente nulla, rendendo impossibile
+  // portare un elemento in prima o ultima posizione quando il rilascio cadeva anche di poco fuori
+  // dal bordo della riga più vicina) — la riga più vicina a quel margine, con "prima"/"dopo" già
+  // decisi di conseguenza.
+  function resolveTarget(e){
+    const container = row.parentElement;
+    if(!container) return null;
+    const under = document.elementFromPoint(e.clientX, e.clientY);
+    let node = under;
+    while(node && node!==container){
+      if(node.parentElement===container && node.dataset && node.dataset.dragIdx!==undefined) return {target:node, after:isAfterHalf(e,node)};
+      node = node.parentElement;
+    }
+    const rows = [...container.children].filter(c=>c.dataset && c.dataset.dragIdx!==undefined);
+    if(!rows.length) return null;
+    const first = rows[0], last = rows[rows.length-1];
+    if(e.clientY <= first.getBoundingClientRect().top) return {target:first, after:false};
+    if(e.clientY >= last.getBoundingClientRect().bottom) return {target:last, after:true};
+    return null;
+  }
   function clearHighlight(container){
     container.querySelectorAll(":scope > .drag-over, :scope > .drag-over-after").forEach(el=>el.classList.remove("drag-over","drag-over-after"));
   }
   bindPointerDragSource(handle, row, (e)=>{
     const container = row.parentElement;
     if(container) clearHighlight(container);
-    const t = resolveTarget(e);
-    if(t && t!==row) t.classList.add(isAfterHalf(e,t) ? "drag-over-after" : "drag-over");
+    const r = resolveTarget(e);
+    if(r && r.target!==row) r.target.classList.add(r.after ? "drag-over-after" : "drag-over");
   }, (e)=>{
     const container = row.parentElement;
-    const t = resolveTarget(e);
-    const after = t ? isAfterHalf(e, t) : false;
+    const r = resolveTarget(e);
     if(container) clearHighlight(container);
-    if(!t || t===row) return;
-    const toIdx = Number(t.dataset.dragIdx);
+    if(!r || r.target===row) return;
+    const toIdx = Number(r.target.dataset.dragIdx);
     if(isNaN(toIdx)) return;
     // Rimuove PRIMA l'elemento trascinato: l'indice di destinazione "toIdx" è quello di QUANDO
     // l'array aveva ancora tutti gli elementi, quindi se ci si sposta in avanti (toIdx>i) va
@@ -3735,7 +3745,7 @@ function attachRowDrag(handle, row, i, arr, onSave){
     // (da cui l'impressione di un drag "che funziona a volte sì, a volte no").
     const [moved] = arr.splice(i,1);
     let insertIdx = toIdx>i ? toIdx-1 : toIdx;
-    if(after) insertIdx++;
+    if(r.after) insertIdx++;
     arr.splice(insertIdx,0,moved);
     onSave();
   });
@@ -3849,37 +3859,48 @@ function attachDayRowDrag(dayCard, handle, row, dateStr, slotRef, refreshFn, opt
     const rect = target.getBoundingClientRect();
     return (e.clientY - rect.top) > rect.height/2;
   }
+  // Risolve il bersaglio EFFETTIVO del rilascio. Se sei su una riga precisa, quella (con
+  // prima/dopo secondo la metà). Altrimenti sei nello spazio libero del giorno: se sei SOPRA la
+  // prima riga riordinabile (il margine sopra, non coperto da nessuna riga — prima mancava del
+  // tutto, rendendo impossibile portare un elemento in prima posizione se il rilascio cadeva anche
+  // di poco sopra il bordo della prima riga) diventa quella prima riga con "prima"; altrimenti resta
+  // il comportamento di sempre, in fondo a tutto (già copre "sotto l'ultima riga").
+  function resolveEffective(e){
+    const target = resolveTarget(e);
+    if(!target || target===row) return null;
+    const targetDay = target.dataset.day || target.dataset.dayDrop;
+    if(!allowCrossDay && targetDay!==dateStr) return null;
+    const targetDayCard = target.closest(".day-card") || target;
+    if(target.dataset.extRef || target.dataset.taskId){
+      return {highlightEl:target, ref:(target.dataset.extRef || "task:"+target.dataset.taskId), after:isAfterHalf(e,target), targetDay, targetDayCard};
+    }
+    const firstRow = targetDayCard.querySelector("[data-ext-ref],[data-task-id]");
+    if(firstRow && firstRow!==row && e.clientY <= firstRow.getBoundingClientRect().top){
+      return {highlightEl:firstRow, ref:(firstRow.dataset.extRef || "task:"+firstRow.dataset.taskId), after:false, targetDay, targetDayCard};
+    }
+    return {highlightEl:target, ref:null, after:false, targetDay, targetDayCard};
+  }
   function clearHighlight(){
     document.querySelectorAll(".drag-over, .drag-over-after, .day-card-drop-target").forEach(el=>el.classList.remove("drag-over","drag-over-after","day-card-drop-target"));
   }
   bindPointerDragSource(handle, row, (e)=>{
     clearHighlight();
-    const target = resolveTarget(e);
-    if(!target || target===row) return;
-    const targetDay = target.dataset.day || target.dataset.dayDrop;
-    if(!allowCrossDay && targetDay!==dateStr) return;
-    if(target.dataset.extRef || target.dataset.taskId) target.classList.add(isAfterHalf(e,target) ? "drag-over-after" : "drag-over");
-    else target.classList.add("day-card-drop-target");
+    const r = resolveEffective(e);
+    if(!r) return;
+    if(r.ref!=null) r.highlightEl.classList.add(r.after ? "drag-over-after" : "drag-over");
+    else r.highlightEl.classList.add("day-card-drop-target");
   }, (e)=>{
-    const target = resolveTarget(e);
-    const after = target ? isAfterHalf(e, target) : false;
+    const r = resolveEffective(e);
     clearHighlight();
-    if(!target || target===row) return;
-    const targetDay = target.dataset.day || target.dataset.dayDrop;
-    const targetRef = target.dataset.extRef || (target.dataset.taskId!=null ? "task:"+target.dataset.taskId : null);
-    if(targetDay !== dateStr){
+    if(!r) return;
+    if(r.targetDay !== dateStr){
       if(!allowCrossDay || !onCrossDay) return;
-      const targetDayCard = target.closest(".day-card") || target;
-      onCrossDay(targetDay, targetDayCard, targetRef, after);
+      onCrossDay(r.targetDay, r.targetDayCard, r.ref, r.after);
       refreshFn();
       return;
     }
-    if(targetRef!=null){
-      if(targetRef===slotRef) return;
-      reorderDaySlot(dayCard, dateStr, slotRef, targetRef, after);
-    } else {
-      reorderDaySlot(dayCard, dateStr, slotRef, null);
-    }
+    if(r.ref!=null && r.ref===slotRef) return;
+    reorderDaySlot(dayCard, dateStr, slotRef, r.ref, r.after);
     refreshFn();
   });
 }
