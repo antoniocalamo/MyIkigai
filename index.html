@@ -541,6 +541,7 @@ textarea{resize:vertical;}
 .task-item .del{cursor:pointer; color:var(--ink-soft); font-size:12px; opacity:.5; flex-shrink:0;}
 .task-item .del:hover{opacity:1; color:var(--rust);}
 .task-block{margin-bottom:0;}
+.task-block.dragging{opacity:.4;}
 .subtask-list{margin-left:20px; margin-top:0; margin-bottom:0;}
 .subtask-item{padding:2px 6px;}
 .subtask-item textarea{font-size:12.5px; padding:2px 0;}
@@ -575,6 +576,11 @@ textarea{resize:vertical;}
 .task-item.dragging, .check-item.pack-item.dragging, .note-item.dragging, .cat-block.dragging{opacity:.4;}
 .task-item.drag-over, .check-item.pack-item.drag-over, .note-item.drag-over, .cat-block.drag-over{background:rgba(51,80,63,0.09); border-radius:7px;}
 .task-item.drag-over-after{box-shadow: inset 0 -3px 0 0 var(--forest);}
+/* Fallback generico: qualunque riga trascinabile con attachRowDrag che non abbia già uno stile
+   .drag-over più specifico (vedi sopra, o più sotto per casi particolari come .coll-item/.gen-cell/
+   .tab) riceve comunque un'evidenziazione visibile, sopra/sotto a seconda di dove rilasceresti. */
+.drag-over{background:rgba(51,80,63,0.09); border-radius:7px;}
+.drag-over-after{box-shadow: inset 0 -3px 0 0 var(--forest);}
 .add-line{
   display:flex; gap:8px; margin-top:8px;
 }
@@ -3699,74 +3705,56 @@ function attachRowDrag(handle, row, i, arr, onSave){
     }
     return null;
   }
+  // Sei sulla metà bassa della riga bersaglio? Vuoi inserirti DOPO, non prima — senza questo non
+  // c'è modo di rilasciare un elemento come ultimo della lista (rilasciare sull'ultima riga lo
+  // metterebbe sempre e solo subito prima di quella).
+  function isAfterHalf(e, target){
+    const rect = target.getBoundingClientRect();
+    return (e.clientY - rect.top) > rect.height/2;
+  }
+  function clearHighlight(container){
+    container.querySelectorAll(":scope > .drag-over, :scope > .drag-over-after").forEach(el=>el.classList.remove("drag-over","drag-over-after"));
+  }
   bindPointerDragSource(handle, row, (e)=>{
-    const t = resolveTarget(e);
     const container = row.parentElement;
-    if(container) container.querySelectorAll(":scope > .drag-over").forEach(el=>el.classList.remove("drag-over"));
-    if(t && t!==row) t.classList.add("drag-over");
+    if(container) clearHighlight(container);
+    const t = resolveTarget(e);
+    if(t && t!==row) t.classList.add(isAfterHalf(e,t) ? "drag-over-after" : "drag-over");
   }, (e)=>{
     const container = row.parentElement;
-    if(container) container.querySelectorAll(":scope > .drag-over").forEach(el=>el.classList.remove("drag-over"));
     const t = resolveTarget(e);
+    const after = t ? isAfterHalf(e, t) : false;
+    if(container) clearHighlight(container);
     if(!t || t===row) return;
     const toIdx = Number(t.dataset.dragIdx);
-    if(isNaN(toIdx) || toIdx===i) return;
+    if(isNaN(toIdx)) return;
+    // Rimuove PRIMA l'elemento trascinato: l'indice di destinazione "toIdx" è quello di QUANDO
+    // l'array aveva ancora tutti gli elementi, quindi se ci si sposta in avanti (toIdx>i) va
+    // ridotto di 1 per restare valido sull'array già privato dell'elemento spostato — altrimenti
+    // si finiva sempre una posizione più in là del previsto, ma SOLO trascinando verso il basso
+    // (da cui l'impressione di un drag "che funziona a volte sì, a volte no").
     const [moved] = arr.splice(i,1);
-    arr.splice(toIdx,0,moved);
+    let insertIdx = toIdx>i ? toIdx-1 : toIdx;
+    if(after) insertIdx++;
+    arr.splice(insertIdx,0,moved);
     onSave();
   });
 }
-function attachTaskDrag(handle, row, day, i, refreshFn){
-  row.dataset.taskDrag = day+"|"+i;
-  bindPointerDragSource(handle, row, (e)=>{
-    const under = document.elementFromPoint(e.clientX, e.clientY);
-    document.querySelectorAll(".drag-over, .day-card-drop-target").forEach(el=>el.classList.remove("drag-over","day-card-drop-target"));
-    const rowTarget = under && under.closest("[data-task-drag]");
-    const dayTarget = under && under.closest("[data-day-drop]");
-    if(rowTarget && rowTarget!==row) rowTarget.classList.add("drag-over");
-    else if(dayTarget) dayTarget.classList.add("day-card-drop-target");
-  }, (e)=>{
-    document.querySelectorAll(".drag-over, .day-card-drop-target").forEach(el=>el.classList.remove("drag-over","day-card-drop-target"));
-    const under = document.elementFromPoint(e.clientX, e.clientY);
-    const rowTarget = under && under.closest("[data-task-drag]");
-    if(rowTarget && rowTarget!==row){
-      const parts = rowTarget.dataset.taskDrag.split("|");
-      const targetDay = parts[0], targetIdx = Number(parts[1]);
-      if(targetDay===day && targetIdx===i) return;
-      if(!state.dashboard.days[day]) return;
-      const sourceArr = state.dashboard.days[day];
-      const [moved] = sourceArr.splice(i,1);
-      if(!moved) return;
-      if(!state.dashboard.days[targetDay]) state.dashboard.days[targetDay] = [];
-      state.dashboard.days[targetDay].splice(targetIdx,0,moved);
-      refreshFn();
-      return;
-    }
-    const dayTarget = under && under.closest("[data-day-drop]");
-    if(dayTarget){
-      const targetDay = dayTarget.dataset.dayDrop;
-      if(!state.dashboard.days[day]) return;
-      const sourceArr = state.dashboard.days[day];
-      const [moved] = sourceArr.splice(i,1);
-      if(!moved) return;
-      if(!state.dashboard.days[targetDay]) state.dashboard.days[targetDay] = [];
-      state.dashboard.days[targetDay].push(moved);
-      refreshFn();
-    }
-  });
-}
 function attachDayCardDrop(dayCard, day){
-  // Marcatore usato da attachTaskDrag per riconoscere "hai rilasciato sul contenitore
+  // Marcatore usato dal drag dei task/eventi per riconoscere "hai rilasciato sul contenitore
   // del giorno" quando non sei sopra una riga specifica (es. spazio vuoto sotto le task).
   dayCard.dataset.dayDrop = day;
 }
 // --- Riordino condiviso tra task, eventi Google Calendar e My Dojo nello stesso giorno ---------
-// I task restano quello che sono sempre stati (un array in state.dashboard.days[giorno], con il
-// loro drag invariato in attachTaskDrag). Gli eventi Google/Dojo invece non sono "nostri": vivono
-// in una cache rifatta ogni volta dalle rispettive fonti, quindi non ha senso salvarli in
-// quell'array. "dayOrder" registra solo le posizioni che l'utente ha scelto esplicitamente
-// trascinando — per ogni giorno, la sequenza completa di riferimenti ("gcal:<id>", "dojo" o
-// "task:<id>") nell'ordine voluto. Finché non trascini nulla, resta vuota e tutto si comporta come
+// I task restano quello che sono sempre stati: a quale giorno appartengono è ancora un array
+// (state.dashboard.days[giorno]), e il drag & drop può ancora spostarli da un giorno all'altro
+// (vedi attachTaskDrag più sotto). La POSIZIONE all'interno di un giorno, invece, non dipende più
+// dall'ordine di quell'array: passa sempre da qui (dayOrder), esattamente come per gli eventi
+// Google/Dojo, che invece non sono "nostri" e vivono in una cache rifatta ogni volta dalle
+// rispettive fonti, quindi non ha senso salvarli in un array. "dayOrder" registra solo le posizioni
+// che l'utente ha scelto esplicitamente trascinando — per ogni giorno, la sequenza completa di
+// riferimenti ("gcal:<id>", "dojo" o "task:<id>") nell'ordine voluto. Finché non trascini nulla,
+// resta vuota e tutto si comporta come
 // prima (eventi Google e Dojo prima dei task, ciascuno nel proprio ordine naturale).
 function dayOrderFor(dateStr){
   if(!state.dayOrder) state.dayOrder = {};
@@ -3831,15 +3819,25 @@ function reorderDaySlot(dayCard, dateStr, slotRef, targetRef, after){
   state.dayOrder[dateStr] = order;
   store.setQuiet(privKey("dayOrder"), state.dayOrder);
 }
-// Drag & drop per le righe di eventi Google/Dojo: funziona come attachTaskDrag ma riconosce come
-// bersaglio valido sia un'altra riga esterna ("data-ext-ref") sia un task ("data-task-id"); se non
-// sei sopra nessuna riga ma sei comunque nello spazio del giorno (es. sotto l'ultimo task), il
-// rilascio sposta la riga in fondo a tutto. Rifiuta il rilascio se il bersaglio appartiene a un
-// giorno diverso — per questi eventi, legati a una data precisa, ha senso solo riordinarli
-// all'interno dello stesso giorno, mai spostarli altrove.
-function attachExternalRowDrag(dayCard, handle, row, dateStr, slotRef, refreshFn){
+// Drag & drop condiviso per una riga "riordinabile" in un giorno: task o riga di evento Google/My
+// Dojo. Riconosce come bersaglio valido sia un'altra riga esterna ("data-ext-ref") sia un task
+// ("data-task-id"); se non sei sopra nessuna riga ma sei comunque nello spazio del giorno (es.
+// sotto l'ultimo task), il rilascio sposta la riga in fondo a tutto. Il riordino nello stesso
+// giorno passa SEMPRE da reorderDaySlot/dayOrder, mai da uno splice diretto di un array — prima i
+// task avevano un sistema di riordino separato (diretto su state.dashboard.days[giorno]) che
+// andava in conflitto con dayOrder non appena il giorno aveva già un ordine salvato da un
+// trascinamento di evento Google/Dojo: il riordino del task sembrava "non avere effetto" al
+// render successivo, perché veniva sovrascritto dal vecchio dayOrder (applyDayOrder). Unificando
+// tutto su reorderDaySlot il problema sparisce alla radice, oltre a dare gratis la stessa
+// evidenziazione prima/dopo già in uso per gli eventi Google/Dojo.
+// allowCrossDay=true permette anche di trascinare la riga su un giorno diverso (solo i task hanno
+// senso qui: un evento Google/Dojo è legato a una data precisa). In quel caso onCrossDay(targetDay,
+// targetDayCard, targetRef, after) decide come spostare i dati (per i task: toglierla dall'array
+// del giorno di partenza, aggiungerla a quello di arrivo, poi posizionarla con reorderDaySlot).
+function attachDayRowDrag(dayCard, handle, row, dateStr, slotRef, refreshFn, opts){
+  const allowCrossDay = !!(opts && opts.allowCrossDay);
+  const onCrossDay = opts && opts.onCrossDay;
   row.dataset.day = dateStr;
-  row.dataset.extRef = slotRef;
   function resolveTarget(e){
     const under = document.elementFromPoint(e.clientX, e.clientY);
     if(!under) return null;
@@ -3858,6 +3856,8 @@ function attachExternalRowDrag(dayCard, handle, row, dateStr, slotRef, refreshFn
     clearHighlight();
     const target = resolveTarget(e);
     if(!target || target===row) return;
+    const targetDay = target.dataset.day || target.dataset.dayDrop;
+    if(!allowCrossDay && targetDay!==dateStr) return;
     if(target.dataset.extRef || target.dataset.taskId) target.classList.add(isAfterHalf(e,target) ? "drag-over-after" : "drag-over");
     else target.classList.add("day-card-drop-target");
   }, (e)=>{
@@ -3865,16 +3865,45 @@ function attachExternalRowDrag(dayCard, handle, row, dateStr, slotRef, refreshFn
     const after = target ? isAfterHalf(e, target) : false;
     clearHighlight();
     if(!target || target===row) return;
-    if(target.dataset.extRef || target.dataset.taskId){
-      if(target.dataset.day !== dateStr) return;
-      const targetRef = target.dataset.extRef || ("task:"+target.dataset.taskId);
+    const targetDay = target.dataset.day || target.dataset.dayDrop;
+    const targetRef = target.dataset.extRef || (target.dataset.taskId!=null ? "task:"+target.dataset.taskId : null);
+    if(targetDay !== dateStr){
+      if(!allowCrossDay || !onCrossDay) return;
+      const targetDayCard = target.closest(".day-card") || target;
+      onCrossDay(targetDay, targetDayCard, targetRef, after);
+      refreshFn();
+      return;
+    }
+    if(targetRef!=null){
       if(targetRef===slotRef) return;
       reorderDaySlot(dayCard, dateStr, slotRef, targetRef, after);
     } else {
-      if(target.dataset.dayDrop !== dateStr) return;
       reorderDaySlot(dayCard, dateStr, slotRef, null);
     }
     refreshFn();
+  });
+}
+function attachExternalRowDrag(dayCard, handle, row, dateStr, slotRef, refreshFn){
+  row.dataset.extRef = slotRef;
+  attachDayRowDrag(dayCard, handle, row, dateStr, slotRef, refreshFn, {allowCrossDay:false});
+}
+// Drag & drop di un task di Home: stessa logica condivisa di sopra, con in più la possibilità di
+// spostare il task su un giorno diverso (qui sì che ha senso: un task, a differenza di un evento
+// Google/Dojo, non è legato a una data fissa). "wrapEl" è l'intero blocco task+sotto-attività
+// (.task-block, con data-task-id già impostato in renderTaskBlock): si sposta come unico pezzo.
+function attachTaskDrag(handle, wrapEl, dayCard, dateStr, t, refreshFn){
+  attachDayRowDrag(dayCard, handle, wrapEl, dateStr, "task:"+(t.id||""), refreshFn, {
+    allowCrossDay: true,
+    onCrossDay: (targetDay, targetDayCard, targetRef, after)=>{
+      const sourceArr = state.dashboard.days[dateStr];
+      if(!sourceArr) return;
+      const idx = sourceArr.indexOf(t);
+      if(idx===-1) return;
+      const [moved] = sourceArr.splice(idx,1);
+      if(!state.dashboard.days[targetDay]) state.dashboard.days[targetDay] = [];
+      state.dashboard.days[targetDay].push(moved);
+      reorderDaySlot(targetDayCard, targetDay, "task:"+(t.id||""), targetRef, after);
+    }
   });
 }
 // Trascina una voce di checklist (renderPackItem) da una categoria a un'altra, non solo
@@ -5405,7 +5434,7 @@ function buildDayRow(main, dateStr, isToday, isHistory){
   if(!isHistory) dayCard.appendChild(buildProjectDayTasks(dateStr));
   tasks.forEach((t,i)=>{
     if(state.dashboard.showCompleted===false && t.done) return;
-    dayCard.appendChild(renderTaskBlock(main, dateStr, t, i));
+    dayCard.appendChild(renderTaskBlock(main, dateStr, t, i, dayCard));
   });
   // Applica qui, dopo che righe esterne e task sono tutte presenti ma prima di "aggiungi task",
   // l'ordine personalizzato eventualmente salvato trascinando (vedi applyDayOrder).
@@ -5457,13 +5486,13 @@ function syncParentDone(t){
     t.done = t.subtasks.every(s=>s.done);
   }
 }
-function renderTaskBlock(main, day, t, i){
+function renderTaskBlock(main, day, t, i, dayCard){
   if(!t.subtasks) t.subtasks = [];
   const tasks = state.dashboard.days[day];
   const wrap = el("div",{class:"task-block"});
-  // Marcatori usati solo per agganciarci la posizione degli eventi Google/Dojo quando li trascini
-  // tra i tuoi task (vedi applyDayOrder/attachExternalRowDrag): non cambiano in alcun modo
-  // il drag & drop già esistente dei task, che resta gestito da attachTaskDrag come sempre.
+  // "data-task-id" identifica il task sia per l'ordinamento condiviso con gli eventi Google/Dojo
+  // (vedi applyDayOrder) sia come bersaglio/sorgente del suo stesso drag & drop (attachTaskDrag):
+  // è l'intero blocco (task + sue sotto-attività) a spostarsi come unico pezzo.
   wrap.dataset.taskId = t.id || "";
   wrap.dataset.day = day;
   const row = el("div",{class:"task-item"+(t.done?" done":"")+(t.urgent?" urgent":"")});
@@ -5516,7 +5545,7 @@ function renderTaskBlock(main, day, t, i){
     store.set(privKey("dashboard"), state.dashboard); renderDashboard(clear(main));
   });
   row.appendChild(grip); row.appendChild(grid); row.appendChild(txt); row.appendChild(del);
-  attachTaskDrag(grip, row, day, i, ()=>{ store.set(privKey("dashboard"), state.dashboard); renderDashboard(clear(document.getElementById("main"))); });
+  attachTaskDrag(grip, wrap, dayCard, day, t, ()=>{ store.set(privKey("dashboard"), state.dashboard); renderDashboard(clear(document.getElementById("main"))); });
   wrap.appendChild(row);
 
   const subWrap = el("div",{class:"subtask-list"});
